@@ -142,12 +142,22 @@
     <div id="tab-panel" class="tab-pane active">
       <div class="grid">
         <div class="card">
-          <div class="label">Ev İç Sıcaklığı (2 Klima Ort.)</div>
+          <div class="label">
+            Ev İç Sıcaklığı
+            {% if latest_room_label and latest_room_label.startswith("Soğuk Oda:") %}
+              (Soğuk Oda Modu)
+            {% else %}
+              (2 Klima Ort.)
+            {% endif %}
+          </div>
           <div class="value">{{ "%.2f"|format(settings.last_sensor_temp_c) if settings.last_sensor_temp_c is not none else "-" }} °C</div>
           <div class="sub">
             Hedef: <strong>{{ "%.1f"|format(settings.target_room_temp_c) }} °C</strong> |
             Trend: {{ "%+.2f"|format(trend) }} °C/sa
           </div>
+          {% if latest_room_label %}
+          <div class="sub">{{ latest_room_label }}</div>
+          {% endif %}
         </div>
 
         <div class="card">
@@ -273,7 +283,7 @@
         <div class="card">
           <h2 class="guide-title">Bilgileri Nereden Alır?</h2>
           <ul class="guide-list">
-            <li><strong>Ev Sıcaklığı:</strong> Evdeki 2 klimanın sensörlerinden okunur ve ortalaması alınır <em>(klimaların açık olması gerekmez)</em>.</li>
+            <li><strong>Ev Sıcaklığı:</strong> Evdeki 2 klimanın sensörlerinden okunur; klimalar kapalıyken 2 odanın ortalaması alınır <em>(klimaların açık olması gerekmez)</em>. Yatak odası veya oturma odasında klima çalıştırıldığında ise sistem bunu algılar ve ısıtmayı <strong>soğuk odaya göre</strong> ayarlar.</li>
             <li><strong>Dış Hava:</strong> Denizli Başkarcı hava durumu ve güneş durumuna internetten bakılır.</li>
             <li><strong>Kombi Durumu:</strong> Viessmann kombiye internet üzerinden bağlanılıp su sıcaklığı, basınç ve yakıt bilgisi okunur.</li>
           </ul>
@@ -341,7 +351,7 @@
             <!-- Orta Satır: 4 Veri Kaynağı -->
             <rect x="20" y="135" width="205" height="68" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5" />
             <text x="122" y="160" fill="#f8fafc" font-size="13" font-weight="700" text-anchor="middle">2 Midea Klima (Bulut)</text>
-            <text x="122" y="180" fill="#94a3b8" font-size="11" text-anchor="middle">Ev İçi Ortalama Sıcaklık</text>
+            <text x="122" y="180" fill="#94a3b8" font-size="11" text-anchor="middle">Ortalama / Klima Açıksa Soğuk Oda</text>
 
             <rect x="245" y="135" width="205" height="68" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5" />
             <text x="347" y="160" fill="#f8fafc" font-size="13" font-weight="700" text-anchor="middle">Dış Hava (Başkarcı)</text>
