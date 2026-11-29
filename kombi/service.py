@@ -3,8 +3,9 @@
 import logging
 import os
 import threading
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 
 from .db import (
     estimate_indoor_trend_c_per_hour,
@@ -13,7 +14,7 @@ from .db import (
     log_temperature,
     save_control_state,
 )
-from .midea_cloud import fetch_ac_readings
+from .midea_cloud import MideaACReading, fetch_ac_readings
 from .pi_controller import PIConfig, compute_supply_temperature
 from .viessmann_client import ViessmannClient
 from .weather import fetch_outdoor_weather
@@ -45,6 +46,54 @@ def load_pi_config(
     )
 
 
+@dataclass(frozen=True)
+class IndoorSelectionResult:
+    indoor_temp_c: float
+    room_label: str
+    ac_running: bool
+    active_ac_names: tuple[str, ...]
+    selected_room_name: Optional[str]
+
+
+def compute_effective_indoor_temp(valid: Sequence[MideaACReading]) -> IndoorSelectionResult:
+    """Klimalar kapalıyken odaların ortalamasını, en az bir klima açıkken soğuk odayı baz alır."""
+    readings_with_temp = [r for r in valid if r.indoor_temp_c is not None]
+    if not readings_with_temp:
+        raise ValueError("En az bir geçerli iç sıcaklık okuması gereklidir.")
+
+    active_acs = [r for r in readings_with_temp if r.power_on]
+    room_parts = [
+        f"{r.name}({float(r.indoor_temp_c):.1f}°C{' [Klima AÇIK]' if r.power_on else ''})"
+        for r in readings_with_temp
+    ]
+    readings_summary = ", ".join(room_parts)
+
+    if active_acs and len(readings_with_temp) > 1:
+        coldest = min(readings_with_temp, key=lambda r: float(r.indoor_temp_c))  # type: ignore[arg-type]
+        active_names = ", ".join(r.name for r in active_acs)
+        label = f"Soğuk Oda: {coldest.name} (Klima açık: {active_names}) | {readings_summary}"
+        return IndoorSelectionResult(
+            indoor_temp_c=round(float(coldest.indoor_temp_c), 2),  # type: ignore[arg-type]
+            room_label=label,
+            ac_running=True,
+            active_ac_names=tuple(r.name for r in active_acs),
+            selected_room_name=coldest.name,
+        )
+
+    avg_indoor = sum(float(r.indoor_temp_c) for r in readings_with_temp) / len(readings_with_temp)  # type: ignore[arg-type]
+    if active_acs:
+        label = f"Tek Klima ({readings_with_temp[0].name} AÇIK) | {readings_summary}"
+    else:
+        label = f"Ortalama ({len(readings_with_temp)} Klima) | {readings_summary}"
+    return IndoorSelectionResult(
+        indoor_temp_c=round(avg_indoor, 2),
+        room_label=label,
+        ac_running=bool(active_acs),
+        active_ac_names=tuple(r.name for r in active_acs),
+        selected_room_name=readings_with_temp[0].name if len(readings_with_temp) == 1 else None,
+    )
+
+
 def read_room_and_ac_outdoor() -> tuple[Optional[float], Optional[float], Optional[datetime], str]:
     preferred_room = os.getenv("MIDEA_ROOM_FILTER", "").strip().lower()
     raw_codes = os.getenv("MIDEA_APPLIANCE_CODES", "").strip()
@@ -64,7 +113,7 @@ def read_room_and_ac_outdoor() -> tuple[Optional[float], Optional[float], Option
         if not valid:
             return None, None, None, "midea_cloud_empty"
 
-        avg_indoor = sum(r.indoor_temp_c for r in valid if r.indoor_temp_c is not None) / len(valid)
+        selection = compute_effective_indoor_temp(valid)
         outdoor_vals = [
             r.outdoor_temp_c
             for r in valid
@@ -72,8 +121,12 @@ def read_room_and_ac_outdoor() -> tuple[Optional[float], Optional[float], Option
         ]
         ac_outdoor = (sum(outdoor_vals) / len(outdoor_vals)) if outdoor_vals else None
         newest_ts = max(r.recorded_at for r in valid)
-        room_label = ", ".join(f"{r.name}({r.appliance_code})" for r in valid)
-        return round(avg_indoor, 2), (round(ac_outdoor, 1) if ac_outdoor is not None else None), newest_ts, room_label
+        return (
+            selection.indoor_temp_c,
+            (round(ac_outdoor, 1) if ac_outdoor is not None else None),
+            newest_ts,
+            selection.room_label,
+        )
     except Exception as exc:
         logger.warning("Midea Cloud okuma hatası: %s", exc)
         return None, None, None, "midea_cloud_error"
@@ -124,6 +177,8 @@ def run_cycle(dry_run: bool = False) -> Dict[str, Any]:
     else:
         schedule_mode = decision.schedule_mode
         decision_reason = decision.reason
+        if room_label.startswith("Soğuk Oda:"):
+            decision_reason = f"{decision_reason} | {room_label}"
         target_supply_for_log = decision.target_supply_temp_c
         should_write = (
             snapshot.normal_target_temp_c is None
@@ -171,6 +226,7 @@ def run_cycle(dry_run: bool = False) -> Dict[str, Any]:
 
     return {
         "indoor_temp_c": indoor_temp,
+        "room_label": room_label,
         "outside_temp_c": effective_outside,
         "outside_source": outside_src,
         "solar_wm2": weather.current_solar_wm2,

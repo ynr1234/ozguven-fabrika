@@ -109,6 +109,7 @@ def _build_dashboard_context(message: Optional[str] = None) -> Dict[str, Any]:
         "message": message,
         "settings": settings,
         "boiler": boiler,
+        "latest_room_label": logs[0].get("room_name") if logs else None,
         "trend": trend,
         "profile": profile,
         "est_2c_min": est_2c_min,
@@ -212,6 +213,7 @@ def kombi_status_api(request: Request, pin: Optional[str] = Query(None)) -> JSON
         return JSONResponse({"error": "Yetkisiz erişim (PIN geçersiz)."}, status_code=401)
     settings = load_control_settings()
     profile = learn_thermal_profile()
+    recent = get_recent_logs(limit=1)
     return JSONResponse(
         {
             "automation_enabled": settings.automation_enabled,
@@ -221,6 +223,7 @@ def kombi_status_api(request: Request, pin: Optional[str] = Query(None)) -> JSON
             "comfort_ready_time": settings.comfort_ready_time,
             "active_target_room_temp_c": settings.target_room_temp_c,
             "indoor_temp_c": settings.last_sensor_temp_c,
+            "indoor_source": recent[0].get("room_name") if recent else None,
             "outside_temp_c": settings.last_outside_temp_c,
             "solar_wm2": settings.last_solar_wm2,
             "schedule_mode": settings.last_schedule_mode,

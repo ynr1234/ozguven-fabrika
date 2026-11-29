@@ -75,6 +75,20 @@ class MideaCloudReader:
             return None
         return temp
 
+    @staticmethod
+    def _parse_power_on(power_raw: Any) -> Optional[bool]:
+        if isinstance(power_raw, bool):
+            return power_raw
+        if isinstance(power_raw, (int, float)) and power_raw in (0, 1):
+            return bool(power_raw)
+        if isinstance(power_raw, str):
+            norm = power_raw.strip().lower()
+            if norm in ("on", "true", "1"):
+                return True
+            if norm in ("off", "false", "0"):
+                return False
+        return None
+
     async def _query_ac_lua_status(
         self,
         cloud: SmartHomeCloud,
@@ -107,7 +121,7 @@ class MideaCloudReader:
                         print(f"[UYARI] {info.get('name')} ({code}) durum sorgusu başarısız: {exc}")
 
                 power_raw = status.get("power") if status else None
-                power_on = (power_raw == "on") if power_raw in ("on", "off") else None
+                power_on = self._parse_power_on(power_raw)
 
                 results.append(
                     MideaACReading(
