@@ -41,7 +41,7 @@ def load_pi_config(
         max_supply_temp_c=float(os.getenv("MAX_SUPPLY_TEMP_C", "53.0")),
         idle_supply_temp_c=float(os.getenv("IDLE_SUPPLY_TEMP_C", "30.0")),
         failsafe_supply_temp_c=float(os.getenv("FAILSAFE_SUPPLY_TEMP_C", "42.0")),
-        stale_data_seconds=int(os.getenv("STALE_DATA_SECONDS", "900")),
+        stale_data_seconds=int(os.getenv("STALE_DATA_SECONDS", "1800")),
         max_step_change_c=float(os.getenv("MAX_STEP_CHANGE_C", "2.0")),
     )
 
@@ -272,7 +272,7 @@ def run_cycle_if_due(
     interval = (
         min_interval_seconds
         if min_interval_seconds is not None
-        else int(os.getenv("LOOP_INTERVAL_SECONDS", "300"))
+        else int(os.getenv("LOOP_INTERVAL_SECONDS", "600"))
     )
     if not _cycle_lock.acquire(blocking=False):
         return {"status": "skipped", "reason": "Halihazırda çalışan bir döngü var."}
