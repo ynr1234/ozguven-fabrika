@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import os
 import pickle
 from dataclasses import asdict, dataclass
@@ -14,9 +15,12 @@ from PyViCare.PyViCareAbstractOAuthManager import (
     TOKEN_URL,
     AbstractViCareOAuthManager,
 )
+from PyViCare.PyViCareOAuthManager import obtain_token_via_basic_auth_pkce
 from PyViCare.PyViCareUtils import PyViCareNotSupportedFeatureError
 
 from .db import load_oauth_token, save_oauth_token
+
+logger = logging.getLogger("kombi-app")
 
 
 @dataclass(frozen=True)
@@ -71,15 +75,32 @@ class NeonViCareOAuthManager(AbstractViCareOAuthManager):
 
     def renewToken(self) -> None:  # type: ignore[override]
         refresh_tok = (self.oauth_session.token or {}).get("refresh_token")
+        if refresh_tok:
+            try:
+                new_token = self.oauth_session.refresh_token(
+                    TOKEN_URL,
+                    refresh_token=refresh_tok,
+                    timeout=15,
+                )
+                if self._on_token_refreshed:
+                    self._on_token_refreshed(dict(new_token))
+                return
+            except Exception as exc:
+                logger.warning("Viessmann refresh_token yenilemesi başarısız: %s", exc)
+
+        username = (os.getenv("VIESSMANN_EMAIL") or os.getenv("VIESSMANN_USERNAME") or "").strip()
+        password = os.getenv("VIESSMANN_PASSWORD", "")
+        if username and password:
+            pkce_token = obtain_token_via_basic_auth_pkce(self.client_id, username, password)
+            if pkce_token and pkce_token.get("access_token"):
+                self.oauth_session.token = pkce_token
+                if self._on_token_refreshed:
+                    self._on_token_refreshed(dict(pkce_token))
+                return
+
         if not refresh_tok:
             raise RuntimeError("Viessmann token içinde refresh_token bulunamadı.")
-
-        new_token = self.oauth_session.refresh_token(
-            TOKEN_URL,
-            refresh_token=refresh_tok,
-        )
-        if self._on_token_refreshed:
-            self._on_token_refreshed(dict(new_token))
+        raise RuntimeError("Viessmann token yenilenemedi; Neon'daki OAuth token güncellenmeli.")
 
 
 def decode_token_payload(raw_value: str) -> Dict[str, Any]:
@@ -151,7 +172,7 @@ class ViessmannClient:
             on_token_refreshed=lambda t: _persist_token(t, provider="viessmann"),
         )
         self.vicare = PyViCare()
-        self.vicare.setCacheDuration(0)
+        self.vicare.setCacheDuration(60)
         self.vicare.initWithExternalOAuth(self.oauth_manager)
 
         heating_devices = [d for d in self.vicare.devices if d.device_type == "heating"]

@@ -2,11 +2,13 @@
 
 import hashlib
 import hmac
+import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
+from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -22,6 +24,7 @@ from .db import (
 from .service import run_cycle_if_due
 
 router = APIRouter()
+logger = logging.getLogger("kombi-app")
 _TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
 
@@ -188,9 +191,15 @@ def kombi_run_now(request: Request, dry_run: Optional[str] = Form(None)) -> Redi
     if not _is_authenticated(request):
         return RedirectResponse(url="/kombi?msg=Oturum%20gerekli", status_code=303)
     is_dry = dry_run == "on"
-    run_cycle_if_due(force=True, dry_run=is_dry)
-    note = "Kuru test tamamlandı" if is_dry else "Kontrol döngüsü çalıştırıldı"
-    return RedirectResponse(url=f"/kombi?msg={note}", status_code=303)
+    try:
+        result = run_cycle_if_due(force=True, dry_run=is_dry)
+        base_note = "Kuru test tamamlandı" if is_dry else "Kontrol döngüsü çalıştırıldı"
+        vi_err = result.get("viessmann_error")
+        note = f"{base_note} (Viessmann uyarısı: {vi_err})" if vi_err else base_note
+    except Exception as exc:
+        logger.exception("Manuel kombi döngüsü hatası: %s", exc)
+        note = f"Döngü hatası ({type(exc).__name__}): {exc}"
+    return RedirectResponse(url=f"/kombi?msg={quote_plus(note)}", status_code=303)
 
 
 @router.get("/api/kombi/tick")
@@ -203,8 +212,19 @@ def kombi_cron_tick(
 ) -> JSONResponse:
     if not _is_authenticated(request, pin_param=pin):
         return JSONResponse({"error": "Yetkisiz erişim (PIN geçersiz)."}, status_code=401)
-    result = run_cycle_if_due(force=force, dry_run=dry_run)
-    return JSONResponse(result)
+    try:
+        result = run_cycle_if_due(force=force, dry_run=dry_run)
+        return JSONResponse(result)
+    except Exception as exc:
+        logger.exception("Kombi tick hatası: %s", exc)
+        return JSONResponse(
+            {
+                "status": "error",
+                "error_type": type(exc).__name__,
+                "error": str(exc),
+            },
+            status_code=200,
+        )
 
 
 @router.get("/api/kombi/status")

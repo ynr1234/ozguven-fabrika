@@ -166,13 +166,23 @@ def run_cycle(dry_run: bool = False) -> Dict[str, Any]:
         thermal_profile=thermal_profile,
     )
 
-    boiler = ViessmannClient()
-    snapshot = boiler.read_snapshot()
+    boiler: Optional[ViessmannClient] = None
+    snapshot = None
+    viessmann_error: Optional[str] = None
+    try:
+        boiler = ViessmannClient()
+        snapshot = boiler.read_snapshot()
+    except Exception as exc:
+        viessmann_error = f"{type(exc).__name__}: {exc}"
+        logger.exception("Viessmann okuma hatası: %s", exc)
 
     if not settings.automation_enabled:
         schedule_mode = "MANUAL_OFF"
         decision_reason = "Otomasyon panelden kapatıldı; kombiye yazma yapılmıyor (yalnızca izleme)."
-        target_supply_for_log = float(snapshot.normal_target_temp_c or settings.pi_state.last_output_supply_temp_c)
+        target_supply_for_log = float(
+            (snapshot.normal_target_temp_c if snapshot else None)
+            or settings.pi_state.last_output_supply_temp_c
+        )
         written = False
     else:
         schedule_mode = decision.schedule_mode
@@ -180,14 +190,24 @@ def run_cycle(dry_run: bool = False) -> Dict[str, Any]:
         if room_label.startswith("Soğuk Oda:"):
             decision_reason = f"{decision_reason} | {room_label}"
         target_supply_for_log = decision.target_supply_temp_c
-        should_write = (
-            snapshot.normal_target_temp_c is None
-            or abs(snapshot.normal_target_temp_c - decision.target_supply_temp_c) >= 1.0
-        )
         written = False
-        if should_write and not dry_run:
-            boiler.set_normal_supply_temperature(decision.target_supply_temp_c)
-            written = True
+        if boiler is not None and snapshot is not None:
+            should_write = (
+                snapshot.normal_target_temp_c is None
+                or abs(snapshot.normal_target_temp_c - decision.target_supply_temp_c) >= 1.0
+            )
+            if should_write and not dry_run:
+                try:
+                    boiler.set_normal_supply_temperature(decision.target_supply_temp_c)
+                    written = True
+                except Exception as exc:
+                    viessmann_error = f"{type(exc).__name__}: {exc}"
+                    logger.exception("Viessmann yazma hatası: %s", exc)
+
+    if viessmann_error:
+        decision_reason = f"{decision_reason} | Viessmann hatası: {viessmann_error}"
+
+    boiler_dict = snapshot.to_dict() if snapshot is not None else None
 
     save_control_state(
         integral_error=decision.new_integral_error if settings.automation_enabled else settings.pi_state.integral_error,
@@ -201,7 +221,7 @@ def run_cycle(dry_run: bool = False) -> Dict[str, Any]:
         solar_wm2=weather.current_solar_wm2,
         schedule_mode=schedule_mode,
         decision_reason=decision_reason,
-        boiler_json=snapshot.to_dict(),
+        boiler_json=boiler_dict,
     )
 
     log_temperature(
@@ -211,14 +231,14 @@ def run_cycle(dry_run: bool = False) -> Dict[str, Any]:
         target_room_temp_c=decision.active_target_room_temp_c,
         outside_temp_c=effective_outside,
         solar_radiation_wm2=weather.current_solar_wm2,
-        boiler_supply_temp_c=snapshot.supply_temp_c,
+        boiler_supply_temp_c=snapshot.supply_temp_c if snapshot is not None else None,
         target_supply_temp_c=target_supply_for_log,
-        burner_active=snapshot.burner_active,
-        modulation_pct=snapshot.modulation_pct,
-        pressure_bar=snapshot.pressure_bar,
-        burner_starts=snapshot.burner_starts,
-        burner_hours=snapshot.burner_hours,
-        gas_heating_today_m3=snapshot.gas_heating_today_m3,
+        burner_active=snapshot.burner_active if snapshot is not None else None,
+        modulation_pct=snapshot.modulation_pct if snapshot is not None else None,
+        pressure_bar=snapshot.pressure_bar if snapshot is not None else None,
+        burner_starts=snapshot.burner_starts if snapshot is not None else None,
+        burner_hours=snapshot.burner_hours if snapshot is not None else None,
+        gas_heating_today_m3=snapshot.gas_heating_today_m3 if snapshot is not None else None,
         schedule_mode=schedule_mode,
         decision_reason=decision_reason,
         fail_safe_active=decision.fail_safe_active if settings.automation_enabled else False,
@@ -238,8 +258,9 @@ def run_cycle(dry_run: bool = False) -> Dict[str, Any]:
         "k_loss": thermal_profile.k_loss,
         "written": written,
         "dry_run": dry_run,
+        "viessmann_error": viessmann_error,
         "reason": decision_reason,
-        "boiler": snapshot.to_dict(),
+        "boiler": boiler_dict if boiler_dict is not None else settings.last_boiler_json,
     }
 
 
