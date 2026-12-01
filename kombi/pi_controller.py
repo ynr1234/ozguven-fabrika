@@ -57,7 +57,7 @@ class PIConfig:
     max_supply_temp_c: float = 53.0          # Yoğuşma verimini koruyan tavan
     idle_supply_temp_c: float = 30.0         # Vitodens 050-W ısıtma kesme tabanı
     failsafe_supply_temp_c: float = 42.0     # Bayat veri durumunda güvenli sabit gidiş suyu
-    stale_data_seconds: int = 900            # 15 dakika
+    stale_data_seconds: int = 1800           # 30 dakika
     idle_deadband_c: float = 0.3             # Hedefin +0.3°C üstünde bekleme tabanına çek
     max_step_change_c: float = 2.0           # Tek döngüde ani sıcaklık sıçramasını önle
     integral_limit: float = 2500.0
@@ -257,7 +257,7 @@ def compute_supply_temperature(
         last_dt = state.updated_at if state.updated_at.tzinfo else state.updated_at.replace(tzinfo=timezone.utc)
         dt = max(1.0, min(1800.0, (now - last_dt).total_seconds()))
     else:
-        dt = 300.0
+        dt = 600.0
 
     raw_integral = state.integral_error + (error * dt)
     clamped_integral = max(-config.integral_limit, min(config.integral_limit, raw_integral))

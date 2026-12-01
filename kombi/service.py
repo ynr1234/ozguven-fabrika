@@ -56,7 +56,7 @@ class IndoorSelectionResult:
 
 
 def compute_effective_indoor_temp(valid: Sequence[MideaACReading]) -> IndoorSelectionResult:
-    """Klimalar kapalıyken odaların ortalamasını, en az bir klima açıkken soğuk odayı baz alır."""
+    """Her zaman okunabilen klimalar arasındaki en soğuk odayı baz alır."""
     readings_with_temp = [r for r in valid if r.indoor_temp_c is not None]
     if not readings_with_temp:
         raise ValueError("En az bir geçerli iç sıcaklık okuması gereklidir.")
@@ -68,29 +68,23 @@ def compute_effective_indoor_temp(valid: Sequence[MideaACReading]) -> IndoorSele
     ]
     readings_summary = ", ".join(room_parts)
 
-    if active_acs and len(readings_with_temp) > 1:
-        coldest = min(readings_with_temp, key=lambda r: float(r.indoor_temp_c))  # type: ignore[arg-type]
-        active_names = ", ".join(r.name for r in active_acs)
-        label = f"Soğuk Oda: {coldest.name} (Klima açık: {active_names}) | {readings_summary}"
-        return IndoorSelectionResult(
-            indoor_temp_c=round(float(coldest.indoor_temp_c), 2),  # type: ignore[arg-type]
-            room_label=label,
-            ac_running=True,
-            active_ac_names=tuple(r.name for r in active_acs),
-            selected_room_name=coldest.name,
-        )
-
-    avg_indoor = sum(float(r.indoor_temp_c) for r in readings_with_temp) / len(readings_with_temp)  # type: ignore[arg-type]
-    if active_acs:
-        label = f"Tek Klima ({readings_with_temp[0].name} AÇIK) | {readings_summary}"
+    coldest = min(readings_with_temp, key=lambda r: float(r.indoor_temp_c))  # type: ignore[arg-type]
+    if len(readings_with_temp) > 1:
+        if active_acs:
+            active_names = ", ".join(r.name for r in active_acs)
+            label = f"Soğuk Oda: {coldest.name} (Klima açık: {active_names}) | {readings_summary}"
+        else:
+            label = f"Soğuk Oda: {coldest.name} ({len(readings_with_temp)} Klima) | {readings_summary}"
     else:
-        label = f"Ortalama ({len(readings_with_temp)} Klima) | {readings_summary}"
+        state_note = " AÇIK" if active_acs else ""
+        label = f"Tek Klima ({coldest.name}{state_note}) | {readings_summary}"
+
     return IndoorSelectionResult(
-        indoor_temp_c=round(avg_indoor, 2),
+        indoor_temp_c=round(float(coldest.indoor_temp_c), 2),  # type: ignore[arg-type]
         room_label=label,
         ac_running=bool(active_acs),
         active_ac_names=tuple(r.name for r in active_acs),
-        selected_room_name=readings_with_temp[0].name if len(readings_with_temp) == 1 else None,
+        selected_room_name=coldest.name,
     )
 
 
