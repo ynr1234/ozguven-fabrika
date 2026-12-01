@@ -142,14 +142,7 @@
     <div id="tab-panel" class="tab-pane active">
       <div class="grid">
         <div class="card">
-          <div class="label">
-            Ev İç Sıcaklığı
-            {% if latest_room_label and latest_room_label.startswith("Soğuk Oda:") %}
-              (Soğuk Oda Modu)
-            {% else %}
-              (2 Klima Ort.)
-            {% endif %}
-          </div>
+          <div class="label">Ev İç Sıcaklığı (En Soğuk Oda)</div>
           <div class="value">{{ "%.2f"|format(settings.last_sensor_temp_c) if settings.last_sensor_temp_c is not none else "-" }} °C</div>
           <div class="sub">
             Hedef: <strong>{{ "%.1f"|format(settings.target_room_temp_c) }} °C</strong> |
@@ -283,7 +276,7 @@
         <div class="card">
           <h2 class="guide-title">Bilgileri Nereden Alır?</h2>
           <ul class="guide-list">
-            <li><strong>Ev Sıcaklığı:</strong> Evdeki 2 klimanın sensörlerinden okunur; klimalar kapalıyken 2 odanın ortalaması alınır <em>(klimaların açık olması gerekmez)</em>. Yatak odası veya oturma odasında klima çalıştırıldığında ise sistem bunu algılar ve ısıtmayı <strong>soğuk odaya göre</strong> ayarlar.</li>
+            <li><strong>Ev Sıcaklığı:</strong> Evdeki 2 klimanın sensörlerinden okunur ve her zaman <strong>en soğuk oda</strong> baz alınır <em>(klimaların açık olması gerekmez; bir odada klima açılıp kapatılsa da soğuk oda korunur)</em>.</li>
             <li><strong>Dış Hava:</strong> Denizli Başkarcı hava durumu ve güneş durumuna internetten bakılır.</li>
             <li><strong>Kombi Durumu:</strong> Viessmann kombiye internet üzerinden bağlanılıp su sıcaklığı, basınç ve yakıt bilgisi okunur.</li>
           </ul>
@@ -292,7 +285,7 @@
 
       <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));">
         <div class="card">
-          <h2 class="guide-title">5 Dakikada Bir Ne Yapar?</h2>
+          <h2 class="guide-title">10 Dakikada Bir Ne Yapar?</h2>
           <ol class="guide-list">
             <li>Evin iç sıcaklığını, dış havayı ve kombinin durumunu kontrol eder.</li>
             <li>Evin ne kadar hızlı ısınıp soğuduğunu geçmiş günlerden öğrenir.</li>
@@ -305,7 +298,7 @@
         <div class="card">
           <h2 class="guide-title">Güvenlik Önlemleri</h2>
           <ul class="guide-list">
-            <li>İnternet veya sensörlerden <strong>15 dakika</strong> veri gelmezse kombiyi kapatmaz, güvenli orta sıcaklıkta (<strong>42°C</strong>) sabit tutar.</li>
+            <li>İnternet veya sensörlerden <strong>30 dakika</strong> veri gelmezse kombiyi kapatmaz, güvenli orta sıcaklıkta (<strong>42°C</strong>) sabit tutar.</li>
             <li>Kombiyi sık sık aç-kapa yapıp yormaz, suyu yumuşak adımlarla (en fazla ±2°C) değiştirir.</li>
             <li>Panelden tek tıkla <strong>"Otomasyonu Aktif Et"</strong> işaretini kaldırırsanız kombiye hiçbir müdahale yapılmaz.</li>
           </ul>
@@ -340,18 +333,18 @@
 
             <rect x="690" y="20" width="210" height="62" rx="10" fill="#0f172a" stroke="#f59e0b" stroke-width="1.5" />
             <text x="795" y="45" fill="#fbbf24" font-size="13" font-weight="700" text-anchor="middle">Cron-Job Zamanlayıcı</text>
-            <text x="795" y="65" fill="#94a3b8" font-size="11" text-anchor="middle">Her 5 dakikada bir uyandırır</text>
+            <text x="795" y="65" fill="#94a3b8" font-size="11" text-anchor="middle">Her 10 dakikada bir uyandırır</text>
 
             <line x1="230" y1="51" x2="332" y2="51" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)" />
             <text x="281" y="42" fill="#94a3b8" font-size="10" text-anchor="middle">Otomatik Yayın</text>
 
             <line x1="690" y1="51" x2="588" y2="51" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrow-amber)" />
-            <text x="639" y="42" fill="#fbbf24" font-size="10" text-anchor="middle">5 dk Ping</text>
+            <text x="639" y="42" fill="#fbbf24" font-size="10" text-anchor="middle">10 dk Ping</text>
 
             <!-- Orta Satır: 4 Veri Kaynağı -->
             <rect x="20" y="135" width="205" height="68" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5" />
             <text x="122" y="160" fill="#f8fafc" font-size="13" font-weight="700" text-anchor="middle">2 Midea Klima (Bulut)</text>
-            <text x="122" y="180" fill="#94a3b8" font-size="11" text-anchor="middle">Ortalama / Klima Açıksa Soğuk Oda</text>
+            <text x="122" y="180" fill="#94a3b8" font-size="11" text-anchor="middle">En Soğuk Oda Sıcaklığı</text>
 
             <rect x="245" y="135" width="205" height="68" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5" />
             <text x="347" y="160" fill="#f8fafc" font-size="13" font-weight="700" text-anchor="middle">Dış Hava (Başkarcı)</text>
@@ -375,7 +368,7 @@
             <rect x="170" y="242" width="580" height="72" rx="12" fill="#172554" stroke="#38bdf8" stroke-width="2" />
             <text x="460" y="268" fill="#f8fafc" font-size="13" font-weight="700" text-anchor="middle">Akıllı Karar Motoru (OnRender İçinde Hesaplanır)</text>
             <text x="460" y="288" fill="#bae6fd" font-size="11" text-anchor="middle">Zaman Şartı (Hafta İçi Çıkış/Dönüş &amp; Hafta Sonu) + Öğrenilen Isınma/Soğuma + Güneş/Soğuma Öngörüsü</text>
-            <text x="460" y="304" fill="#94a3b8" font-size="10" text-anchor="middle">Koruma: 15 dk veri yoksa 42°C sabit | Aktif aralık 39–53°C | Hedef üstü 30°C bekleme</text>
+            <text x="460" y="304" fill="#94a3b8" font-size="10" text-anchor="middle">Koruma: 30 dk veri yoksa 42°C sabit | Aktif aralık 39–53°C | Hedef üstü 30°C bekleme</text>
 
             <line x1="122" y1="203" x2="260" y2="239" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)" />
             <line x1="347" y1="203" x2="390" y2="239" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)" />
