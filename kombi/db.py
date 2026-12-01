@@ -371,16 +371,18 @@ def learn_thermal_profile(now_utc: Optional[datetime] = None) -> ThermalProfile:
         if not (0.05 <= dt_h <= 0.75):
             continue
         avg_in = 0.5 * (float(prev["indoor_temp_c"]) + float(curr["indoor_temp_c"]))
+        if avg_in >= 25.0:
+            continue
         avg_out = 0.5 * (float(prev["outside_temp_c"]) + float(curr["outside_temp_c"]))
         delta_out = avg_in - avg_out
         if delta_out < 3.0:
             continue
         d_temp = float(curr["indoor_temp_c"]) - float(prev["indoor_temp_c"])
         dt_rate = d_temp / dt_h
-        if not (-1.0 <= dt_rate <= 0.05):
+        if not (-0.55 <= dt_rate <= 0.05):
             continue
         sample_loss = max(0.0, -dt_rate) / delta_out
-        if 0.003 <= sample_loss <= 0.060:
+        if 0.003 <= sample_loss <= 0.030:
             age_days = max(0.0, (now_utc - curr["recorded_at"]).total_seconds() / 86400.0)
             w = math.exp(-age_days / 5.0)
             loss_num += sample_loss * w
@@ -388,7 +390,7 @@ def learn_thermal_profile(now_utc: Optional[datetime] = None) -> ThermalProfile:
             loss_count += 1
 
     k_loss = (loss_num / loss_den) if loss_count >= 4 and loss_den > 0 else 0.015
-    k_loss = max(0.005, min(0.050, round(k_loss, 4)))
+    k_loss = max(0.006, min(0.024, round(k_loss, 4)))
 
     heat_num, heat_den, heat_count = 0.0, 0.0, 0
     for prev, curr in zip(rows, rows[1:]):

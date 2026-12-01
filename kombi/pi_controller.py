@@ -50,17 +50,18 @@ class PIConfig:
     away_temp_c: float = 20.0
     away_start_time: str = "08:00"
     comfort_ready_time: str = "17:30"
-    kp: float = 2.6
-    ki: float = 0.0012
+    kp: float = 2.0
+    ki: float = 0.0010
     trend_damping: float = 4.0
-    min_active_supply_temp_c: float = 39.0   # Kısa döngü koruması tabanı (yoğuşma bölgesi)
-    max_supply_temp_c: float = 53.0          # Yoğuşma verimini koruyan tavan
+    min_active_supply_temp_c: float = 37.0   # Vitodens 050-W maksimum yoğuşma + düşük modülasyon tabanı
+    max_supply_temp_c: float = 52.0          # Yoğuşma verimini koruyan tavan
     idle_supply_temp_c: float = 30.0         # Vitodens 050-W ısıtma kesme tabanı
     failsafe_supply_temp_c: float = 42.0     # Bayat veri durumunda güvenli sabit gidiş suyu
     stale_data_seconds: int = 1800           # 30 dakika
-    idle_deadband_c: float = 0.3             # Hedefin +0.3°C üstünde bekleme tabanına çek
+    idle_deadband_c: float = 0.15            # Hedefin +0.15°C üstünde beklemeye geç (aşırı ısınmayı önle)
+    wakeup_hysteresis_c: float = 0.20        # Beklemedeyken hedefin -0.20°C altına düşmeden kombiyi uyandırma
     max_step_change_c: float = 2.0           # Tek döngüde ani sıcaklık sıçramasını önle
-    integral_limit: float = 2500.0
+    integral_limit: float = 2000.0
 
 
 @dataclass
@@ -132,8 +133,8 @@ def resolve_schedule_target(
                 return comfort_temp_c, "PREHEAT", needed_min
         return away_temp_c, "AWAY", needed_min
 
-    # Evden çıkmaya (away_start_time) 30 dk veya daha az kaldıysa ve ev süzülerek ekonomi hedefinin üstünde kalacaksa coast-down yap
-    if start_away < end_away and (start_away - 30) <= minutes < start_away and indoor_temp_c is not None:
+    # Evden çıkmaya (away_start_time) 45 dk veya daha az kaldıysa ve ev süzülerek ekonomi hedefinin üstünde kalacaksa coast-down yap
+    if start_away < end_away and (start_away - 45) <= minutes < start_away and indoor_temp_c is not None:
         mins_to_leave = start_away - minutes
         expected_drop = profile.predicted_cooling_rate(indoor_temp_c, outside_temp_c) * (mins_to_leave / 60.0)
         if (indoor_temp_c - expected_drop) >= (away_temp_c + 0.2):
@@ -148,15 +149,17 @@ def _physics_feedforward_supply(
     effective_outside_c: Optional[float],
     profile: ThermalProfile,
 ) -> float:
-    """Öğrenilmiş k_heat ve k_loss ile gereken gidiş suyu sıcaklığını hesaplar."""
+    """Öğrenilmiş k_heat ve k_loss ile yoğuşma verimli gidiş suyu sıcaklığını hesaplar."""
     out = 10.0 if effective_outside_c is None else effective_outside_c
-    heat_loss = profile.predicted_cooling_rate(indoor_temp_c, out)
-    # Hedef farka orantılı yumuşak istenen ısınma hızı: büyük farkta en fazla ~0.65°C/sa, küçük farkta ~0.10°C/sa
-    desired_net_rate = max(0.0, min(0.65, error_c * 0.35))
-    required_supply = indoor_temp_c + (desired_net_rate + heat_loss) / max(0.012, profile.k_heat)
-    # Dış havaya göre hafif emniyet tabanı
-    weather_floor = 39.0 + max(0.0, (14.0 - out) * 0.45)
-    return 0.6 * required_supply + 0.4 * weather_floor
+    # Klima soğuması gibi sıçramaların feedforward'u şişirmesini önle
+    bounded_k_loss = min(0.024, max(0.006, profile.k_loss))
+    heat_loss = bounded_k_loss * max(0.0, indoor_temp_c - out)
+    # Küçük farkta yumuşak ısınma hızı: 0.5°C farkta ~0.11°C/sa, büyük farkta en fazla ~0.55°C/sa
+    desired_net_rate = max(0.0, min(0.55, error_c * 0.22))
+    required_supply = indoor_temp_c + (desired_net_rate + heat_loss) / max(0.014, profile.k_heat)
+    # Yoğuşma bölgesini koruyan ekonomik dış hava tabanı (4°C dış havada ~38.8°C)
+    weather_floor = 37.0 + max(0.0, (12.0 - out) * 0.22)
+    return 0.55 * required_supply + 0.45 * weather_floor
 
 
 def compute_supply_temperature(
@@ -232,11 +235,19 @@ def compute_supply_temperature(
     # Yatak odası Kuzey-Batı, oturma odası Güney-Batı + eğimli çatı: yalnızca 12:30-16:30 arası doğrudan güneş kazancı olur
     in_sw_sun_window = (12 * 60 + 30) <= local_minutes <= (16 * 60 + 30)
 
-    # 2. Güneş / Aşırı Isınma Koruması veya Coast-Down -> Kombi 30°C tabana çekilir
-    solar_active = in_sw_sun_window and (solar_wm2 is not None and solar_wm2 >= 400.0)
-    early_solar_or_rising_cutoff = error <= -0.15 and (indoor_trend_c_per_h >= 0.15 or solar_active)
-    if schedule_mode == "COAST_DOWN" or error <= -config.idle_deadband_c or early_solar_or_rising_cutoff:
-        decayed_integral = max(0.0, state.integral_error * 0.5)
+    # 2. Güneş / Aşırı Isınma Koruması / Histerezis / Coast-Down -> Kombi 30°C tabana çekilir
+    solar_active = in_sw_sun_window and (solar_wm2 is not None and solar_wm2 >= 350.0)
+    was_idle = state.last_output_supply_temp_c < config.min_active_supply_temp_c
+    # Beklemedeyken oda hedefin -0.20°C altına düşmeden kısa döngü için ateşleme yapma
+    stay_idle_hysteresis = was_idle and error < config.wakeup_hysteresis_c
+    early_solar_or_rising_cutoff = error <= 0.0 and (indoor_trend_c_per_h >= 0.12 or solar_active)
+    if (
+        schedule_mode == "COAST_DOWN"
+        or error <= -config.idle_deadband_c
+        or early_solar_or_rising_cutoff
+        or stay_idle_hysteresis
+    ):
+        decayed_integral = 0.0 if (error <= -config.idle_deadband_c or stay_idle_hysteresis) else max(0.0, state.integral_error * 0.25)
         return ControlDecision(
             active_target_room_temp_c=active_target,
             schedule_mode=schedule_mode,
@@ -248,7 +259,7 @@ def compute_supply_temperature(
             estimated_preheat_minutes=est_preheat_min,
             reason=(
                 f"[{schedule_mode}] Oda {indoor_temp_c:.2f}°C (hedef {active_target:.1f}°C, "
-                f"trend {indoor_trend_c_per_h:+.2f}°C/sa); {config.idle_supply_temp_c:.0f}°C tabana çekildi."
+                f"trend {indoor_trend_c_per_h:+.2f}°C/sa); {config.idle_supply_temp_c:.0f}°C bekleme."
             ),
         )
 
@@ -260,42 +271,51 @@ def compute_supply_temperature(
         dt = 600.0
 
     raw_integral = state.integral_error + (error * dt)
-    clamped_integral = max(-config.integral_limit, min(config.integral_limit, raw_integral))
+    clamped_integral = max(0.0, min(config.integral_limit, raw_integral))
 
     base_supply = _physics_feedforward_supply(indoor_temp_c, error, effective_outside, profile)
     p_term = config.kp * error
     i_term = config.ki * clamped_integral
     trend_adj = -config.trend_damping * max(0.0, indoor_trend_c_per_h)
 
-    # Eğimli çatı + KB/GB cephe nedeniyle yalnızca öğleden sonra güçlü güneşte hafif (-0.8°C) indirim
+    # Eğimli çatı + KB/GB cephe nedeniyle öğleden sonra güçlü güneşte (-1.5°C) indirim
     solar_adj = 0.0
-    if in_sw_sun_window and max_next_3h_solar_wm2 is not None and max_next_3h_solar_wm2 >= 400.0 and error < 0.8:
-        solar_adj = -0.8
+    if in_sw_sun_window and max_next_3h_solar_wm2 is not None and max_next_3h_solar_wm2 >= 350.0 and error < 0.8:
+        solar_adj = -1.5
 
     # Çatı katında bulutsuz açık gecelerde gökyüzüne ışıma kaybı biraz daha yüksek olur
     attic_night_adj = 0.0
     if (solar_wm2 is not None and solar_wm2 < 20.0) and (cloud_cover_pct is not None and cloud_cover_pct <= 30.0):
-        attic_night_adj = 0.8
+        attic_night_adj = 0.6
 
     raw_supply = base_supply + p_term + i_term + trend_adj + solar_adj + attic_night_adj
 
-    # 4. Kısa Döngü Koruması + Yoğuşma Tavanı
+    # 4. Kısa Döngü Koruması + Hata Orantılı Yoğuşma Tavanı (0.5°C farkta ~41°C)
+    out_for_cap = 10.0 if effective_outside is None else effective_outside
+    error_cap = 38.5 + max(0.0, error) * 5.0 + max(0.0, (5.0 - out_for_cap) * 0.25)
+    effective_ceiling = max(
+        config.min_active_supply_temp_c,
+        min(config.max_supply_temp_c, error_cap),
+    )
     bounded_supply = max(
         config.min_active_supply_temp_c,
-        min(config.max_supply_temp_c, raw_supply),
+        min(effective_ceiling, raw_supply),
     )
 
-    # 5. Rampa Hızı Sınırlama (Döngü başına ±2°C)
-    if state.last_output_supply_temp_c >= config.min_active_supply_temp_c:
-        delta = bounded_supply - state.last_output_supply_temp_c
-        if abs(delta) > config.max_step_change_c:
-            bounded_supply = state.last_output_supply_temp_c + (
-                config.max_step_change_c if delta > 0 else -config.max_step_change_c
-            )
+    # 5. Rampa Hızı Sınırlama (Beklemeden çıkışta 37°C tabandan en fazla +2°C, düşüşte en fazla -4°C)
+    prev_supply = state.last_output_supply_temp_c
+    if prev_supply < config.min_active_supply_temp_c:
+        prev_supply = config.min_active_supply_temp_c
+    delta = bounded_supply - prev_supply
+    max_down_step = max(config.max_step_change_c, 4.0)
+    if delta > config.max_step_change_c:
+        bounded_supply = prev_supply + config.max_step_change_c
+    elif delta < -max_down_step:
+        bounded_supply = prev_supply - max_down_step
 
     final_supply = float(round(bounded_supply))
 
-    if (raw_supply > config.max_supply_temp_c and error > 0) or (
+    if (raw_supply > effective_ceiling and error > 0) or (
         raw_supply < config.min_active_supply_temp_c and error < 0
     ):
         clamped_integral = state.integral_error
