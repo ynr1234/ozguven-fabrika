@@ -51,17 +51,17 @@ class PIConfig:
     away_start_time: str = "08:00"
     comfort_ready_time: str = "17:30"
     kp: float = 2.0
-    ki: float = 0.0010
+    ki: float = 0.0012
     trend_damping: float = 4.0
     min_active_supply_temp_c: float = 37.0   # Vitodens 050-W maksimum yoğuşma + düşük modülasyon tabanı
-    max_supply_temp_c: float = 52.0          # Yoğuşma verimini koruyan tavan
+    max_supply_temp_c: float = 55.0          # Yoğuşma verimini korurken soğuk gecede hedefe yeten tavan
     idle_supply_temp_c: float = 30.0         # Vitodens 050-W ısıtma kesme tabanı
     failsafe_supply_temp_c: float = 42.0     # Bayat veri durumunda güvenli sabit gidiş suyu
     stale_data_seconds: int = 1800           # 30 dakika
     idle_deadband_c: float = 0.15            # Hedefin +0.15°C üstünde beklemeye geç (aşırı ısınmayı önle)
     wakeup_hysteresis_c: float = 0.20        # Beklemedeyken hedefin -0.20°C altına düşmeden kombiyi uyandırma
     max_step_change_c: float = 2.0           # Tek döngüde ani sıcaklık sıçramasını önle
-    integral_limit: float = 2000.0
+    integral_limit: float = 3500.0
 
 
 @dataclass
@@ -152,7 +152,7 @@ def _physics_feedforward_supply(
     """Öğrenilmiş k_heat ve k_loss ile yoğuşma verimli gidiş suyu sıcaklığını hesaplar."""
     out = 10.0 if effective_outside_c is None else effective_outside_c
     # Klima soğuması gibi sıçramaların feedforward'u şişirmesini önle
-    bounded_k_loss = min(0.024, max(0.006, profile.k_loss))
+    bounded_k_loss = min(0.028, max(0.006, profile.k_loss))
     heat_loss = bounded_k_loss * max(0.0, indoor_temp_c - out)
     # Küçük farkta yumuşak ısınma hızı: 0.5°C farkta ~0.11°C/sa, büyük farkta en fazla ~0.55°C/sa
     desired_net_rate = max(0.0, min(0.55, error_c * 0.22))
@@ -290,9 +290,17 @@ def compute_supply_temperature(
 
     raw_supply = base_supply + p_term + i_term + trend_adj + solar_adj + attic_night_adj
 
-    # 4. Kısa Döngü Koruması + Hata Orantılı Yoğuşma Tavanı (0.5°C farkta ~41°C)
+    # 4. Kısa Döngü Koruması + Hata/İntegral Orantılı Yoğuşma Tavanı
+    # Küçük farkta (<=0.5°C) ~41-42°C kalır; büyük farkta veya oda takılıp kaldığında (i_term arttığında) 55°C'ye kadar açılır
     out_for_cap = 10.0 if effective_outside is None else effective_outside
-    error_cap = 38.5 + max(0.0, error) * 5.0 + max(0.0, (5.0 - out_for_cap) * 0.25)
+    pos_err = max(0.0, error)
+    if pos_err <= 0.5:
+        base_err_cap = 38.5 + pos_err * 5.0
+    else:
+        base_err_cap = 41.0 + (pos_err - 0.5) * 8.0
+    cold_outside_bonus = max(0.0, (6.0 - out_for_cap) * 0.35)
+    stall_boost = max(0.0, i_term) if pos_err >= 0.4 else 0.0
+    error_cap = base_err_cap + cold_outside_bonus + stall_boost
     effective_ceiling = max(
         config.min_active_supply_temp_c,
         min(config.max_supply_temp_c, error_cap),

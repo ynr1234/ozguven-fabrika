@@ -348,7 +348,7 @@ def learn_thermal_profile(now_utc: Optional[datetime] = None) -> ThermalProfile:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT indoor_temp_c, outside_temp_c, solar_radiation_wm2,
+                SELECT room_name, indoor_temp_c, outside_temp_c, solar_radiation_wm2,
                        boiler_supply_temp_c, burner_active, recorded_at
                 FROM temperature_logs
                 WHERE indoor_temp_c IS NOT NULL
@@ -357,6 +357,11 @@ def learn_thermal_profile(now_utc: Optional[datetime] = None) -> ThermalProfile:
                 """
             )
             rows = cur.fetchall()
+
+    # Yeterli sayıda en-soğuk-oda kaydı biriktiğinde eski ortalama kayıtları yerine onları kullan
+    cold_room_rows = [r for r in rows if str(r.get("room_name") or "").startswith("Soğuk Oda:")]
+    if len(cold_room_rows) >= 24:
+        rows = cold_room_rows
 
     loss_num, loss_den, loss_count = 0.0, 0.0, 0
     for prev, curr in zip(rows, rows[1:]):
@@ -382,15 +387,15 @@ def learn_thermal_profile(now_utc: Optional[datetime] = None) -> ThermalProfile:
         if not (-0.55 <= dt_rate <= 0.05):
             continue
         sample_loss = max(0.0, -dt_rate) / delta_out
-        if 0.003 <= sample_loss <= 0.030:
+        if 0.003 <= sample_loss <= 0.035:
             age_days = max(0.0, (now_utc - curr["recorded_at"]).total_seconds() / 86400.0)
-            w = math.exp(-age_days / 5.0)
+            w = math.exp(-age_days / 2.5)
             loss_num += sample_loss * w
             loss_den += w
             loss_count += 1
 
     k_loss = (loss_num / loss_den) if loss_count >= 4 and loss_den > 0 else 0.015
-    k_loss = max(0.006, min(0.024, round(k_loss, 4)))
+    k_loss = max(0.006, min(0.028, round(k_loss, 4)))
 
     heat_num, heat_den, heat_count = 0.0, 0.0, 0
     for prev, curr in zip(rows, rows[1:]):
@@ -415,7 +420,7 @@ def learn_thermal_profile(now_utc: Optional[datetime] = None) -> ThermalProfile:
         sample_heat = gross_gain / delta_sup
         if 0.005 <= sample_heat <= 0.080:
             age_days = max(0.0, (now_utc - curr["recorded_at"]).total_seconds() / 86400.0)
-            w = math.exp(-age_days / 5.0)
+            w = math.exp(-age_days / 2.5)
             heat_num += sample_heat * w
             heat_den += w
             heat_count += 1
